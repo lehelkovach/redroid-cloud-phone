@@ -130,6 +130,10 @@ cp "$PROJECT_ROOT/systemd/cuttlefish-rtmp-bridge.service" /etc/systemd/system/
 cp "$PROJECT_ROOT/systemd/cuttlefish-cloud-phone.target" /etc/systemd/system/
 cp "$PROJECT_ROOT/systemd/control-api.service" /etc/systemd/system/
 
+# Control API token: generated on this host (0600), never printed; the
+# Control API refuses to listen beyond loopback without it.
+bash "$PROJECT_ROOT/scripts/ensure-api-token.sh" --env-file /etc/cloud-phone/control-api.env
+
 mkdir -p /etc/default
 cat > /etc/default/cuttlefish-cloud-phone <<EOF
 CF_INSTANCE_NAME="$INSTANCE_NAME"

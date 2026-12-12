@@ -15,6 +15,8 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 NAME="${REDROID_NAME:-redroid}"
 ADB_PORT="${ADB_PORT:-5555}"
 IMAGE="${REDROID_IMAGE:-redroid/redroid:11.0.0-latest}"
+API_HOST_OPT=""
+CONTROL_API_ENV="/etc/cloud-phone/control-api.env"
 SKIP_PULL="false"
 SKIP_START="false"
 DRY_RUN="false"
@@ -38,12 +40,22 @@ Options:
   --name NAME         Redroid container name (default: redroid)
   --adb-port PORT     Host ADB port (default: 5555)
   --image IMAGE       Redroid image tag
+  --api-host ADDR     Control API listen address (default 0.0.0.0 from the
+                      unit; e.g. the host's private IP). Written to
+                      /etc/cloud-phone/control-api.env.
   --skip-pull         Do not docker pull (image already local)
   --skip-start        Install units and files only; do not start
   --dry-run           Print actions only
   --help              Show help
 
 Env: REDROID_NAME, ADB_PORT, REDROID_IMAGE, GAPPS_ZIP, GAPPS_ZIP_URL
+
+The Control API token (API_TOKEN) is generated on this host into
+/etc/cloud-phone/control-api.env (mode 0600) unless one is already there or
+in /etc/default/redroid-cloud-phone (then it is kept). It is never printed.
+The Control API refuses to listen beyond loopback without it. Firewall:
+allow tcp/8080 only from the hosts that drive the phone (OCI NSG / security
+list), never 0.0.0.0/0; see docs/configuration.md "Control API token".
 EOF
 }
 
@@ -52,6 +64,7 @@ while [[ $# -gt 0 ]]; do
         --name) NAME="${2:-$NAME}"; shift 2 ;;
         --adb-port) ADB_PORT="${2:-$ADB_PORT}"; shift 2 ;;
         --image) IMAGE="${2:-$IMAGE}"; shift 2 ;;
+        --api-host) API_HOST_OPT="${2:-}"; shift 2 ;;
         --skip-pull) SKIP_PULL="true"; shift ;;
         --skip-start) SKIP_START="true"; shift ;;
         --dry-run) DRY_RUN="true"; shift ;;
@@ -66,6 +79,9 @@ if [[ "$DRY_RUN" == "true" ]]; then
     echo "  name: $NAME"
     echo "  adb_port: $ADB_PORT"
     echo "  image: $IMAGE"
+    echo "  adb_connect: 127.0.0.1:$ADB_PORT"
+    echo "  api_host: ${API_HOST_OPT:-0.0.0.0}"
+    echo "  api_token: $CONTROL_API_ENV (0600, generated on the host, never printed)"
     echo "  gapps_zip: ${GAPPS_ZIP:-/opt/gapps/gapps.zip}"
     echo "  camera_devices: none"
     exit 0
@@ -97,7 +113,7 @@ systemctl enable --now docker.service || true
 
 log_info "[2/8] Installing scripts to /opt/cloud-phone-scripts..."
 mkdir -p /opt/cloud-phone-scripts/lib /opt/cloud-phone/docker /opt/gapps
-cp "$PROJECT_ROOT/scripts/"*.sh /opt/cloud-phone-scripts/
+cp "$PROJECT_ROOT/scripts/"*.sh /opt/cloud-phone-scripts/  # includes ensure-api-token.sh
 if [[ -d "$PROJECT_ROOT/scripts/lib" ]]; then
     cp "$PROJECT_ROOT/scripts/lib/"*.sh /opt/cloud-phone-scripts/lib/
 fi
@@ -129,10 +145,23 @@ cp "$PROJECT_ROOT/systemd/redroid-cloud-phone.target" /etc/systemd/system/
 cp "$PROJECT_ROOT/systemd/control-api-redroid.service" /etc/systemd/system/
 cp "$PROJECT_ROOT/systemd/redroid-gapps-container.service" /etc/systemd/system/  # not enabled
 
+log_info "Control API token..."
+# Before /etc/default/redroid-cloud-phone is rewritten: an older install kept
+# API_TOKEN there, and a live phone's token must not change under its callers.
+bash "$PROJECT_ROOT/scripts/ensure-api-token.sh" --env-file "$CONTROL_API_ENV" --migrate-from /etc/default/redroid-cloud-phone
+if [[ -n "$API_HOST_OPT" ]]; then
+    if grep -q '^API_HOST=' "$CONTROL_API_ENV"; then
+        sed -i "s|^API_HOST=.*|API_HOST=$API_HOST_OPT|" "$CONTROL_API_ENV"
+    else
+        echo "API_HOST=$API_HOST_OPT" >> "$CONTROL_API_ENV"
+    fi
+fi
+
 mkdir -p /etc/default
 cat > /etc/default/redroid-cloud-phone <<EOF
 REDROID_NAME="$NAME"
 ADB_PORT="$ADB_PORT"
+ADB_CONNECT="127.0.0.1:$ADB_PORT"
 REDROID_IMAGE="$IMAGE"
 REDROID_COMPOSE_FILE="/opt/cloud-phone/docker/redroid-compose.yml"
 GAPPS_ZIP="${GAPPS_ZIP:-/opt/gapps/gapps.zip}"
@@ -199,5 +228,10 @@ echo "  sudo systemctl status redroid-container.service"
 echo "  sudo systemctl status control-api-redroid.service"
 echo "  /opt/cloud-phone-scripts/install-gapps-redroid.sh --validate-only --adb 127.0.0.1:${ADB_PORT}"
 echo "  curl -s http://127.0.0.1:8080/health"
+echo "  sudo /opt/cloud-phone-scripts/verify-redroid-phone.sh --local   # sends the token from $CONTROL_API_ENV"
+echo ""
+echo "Token: API_TOKEN is in $CONTROL_API_ENV (0600, root). Callers need the same value"
+echo "(OSLO: CLOUD_PHONE_API_TOKEN; orchestrator: ORCH_CONTROL_API_TOKEN). Copy it with sudo; never paste it in chat."
+echo "Firewall: allow tcp/8080 only from those callers (OCI NSG / security list)."
 echo ""
 echo "This image has no nginx-rtmp / virtual camera. Use Cuttlefish for ingest."

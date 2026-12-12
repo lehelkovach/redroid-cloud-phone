@@ -50,28 +50,24 @@ Play sign-in).
 
 ## Known issues
 
-These are verified against the current code. None are fixed yet.
+These are verified against the current code. None are fixed yet. (Fixed in
+MOBILE-READY1, 2026-12-12, and removed from this list: the target's `Wants=`,
+`CONFIG_FILE`, the Redroid Control API's ADB port, no installer setting
+`API_TOKEN`, `verify-redroid-phone.sh` sending no token, the orchestrator
+having no installer.)
 
 ### Deployment and systemd
 
-- `systemd/redroid-cloud-phone.target` has `Wants=control-api.service` (the
-  Cuttlefish unit, not installed on Redroid hosts) instead of
-  `control-api-redroid.service`. The Redroid Control API is still pulled in
-  through its own `WantedBy=` because the installer enables it.
-- The units set `CLOUD_PHONE_CONFIG=/etc/cloud-phone/config.json`, but
-  `api/server.py` reads `CONFIG_FILE`. The setting has no effect (the default
-  happens to be the same path).
-- `control-api-redroid.service` hard-codes `ADB_CONNECT=127.0.0.1:5555` and
-  runs `adb connect 127.0.0.1:5555` before start. Installing with a different
-  `--adb-port` leaves the Control API pointed at the wrong port unless
-  `ADB_CONNECT` is added to `/etc/default/redroid-cloud-phone`.
-- `control-api.service` (Cuttlefish) also uses `127.0.0.1:5555`, has no
-  `EnvironmentFile`, and the validate script falls back to `127.0.0.1:6520`
-  for the Cuttlefish guest.
-- `control-api.service` and `cuttlefish-cloud-phone.target` link to the old
-  repository URL (`lehelkovach/android-arm-cloud-phone`).
-- No installer sets `API_TOKEN`, so deployed Control APIs start without
-  authentication on `0.0.0.0:8080`.
+- `control-api.service` (Cuttlefish) still defaults `ADB_CONNECT` to
+  `127.0.0.1:5555` (now overridable from `/etc/default/cuttlefish-cloud-phone`),
+  and the validate script falls back to `127.0.0.1:6520` for the Cuttlefish
+  guest.
+- `cuttlefish-cloud-phone.target` links to the old repository URL
+  (`lehelkovach/android-arm-cloud-phone`).
+- A Control API already running without `API_TOKEN` keeps doing so until its
+  host re-runs an installer or `scripts/ensure-api-token.sh`; after a code
+  update alone it refuses to start on `0.0.0.0` (by design; see
+  docs/configuration.md "Control API token").
 - `scripts/deploy-from-golden.sh` and `scripts/deploy-golden-fleet.sh` default
   to `--platform redroid`. `deploy-golden-fleet.sh` takes `GOLDEN_IMAGE_ID`
   before the platform-specific variables, so a Cuttlefish image in
@@ -83,8 +79,9 @@ These are verified against the current code. None are fixed yet.
   deploy scripts treat it as the public key.
 - `prepare-golden-image.sh` does not wipe the Redroid data volume, so
   signed-in accounts and app data are copied into golden images.
-- `verify-redroid-phone.sh` sends no token, so it fails once `API_TOKEN` is
-  set (`--wait-check` and `--run-tests` ignore that failure).
+- The deploy scripts' `--wait-check` runs `verify-redroid-phone.sh --vm` from
+  the operator's machine, which has no token unless `API_TOKEN` is exported
+  there; the check then fails (and `--wait-check` ignores that failure).
 - The deploy scripts hard-code `SSH_USER=ubuntu`; the `SSH_USER` and
   `OCI_PROFILE` entries in `.env.example` are not read by them.
 - `api/Dockerfile` is not documented or used by any script. Inside a

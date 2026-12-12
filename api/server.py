@@ -55,7 +55,16 @@ ADB_CONNECT = os.environ.get("ADB_CONNECT", "127.0.0.1:5555")
 API_TOKEN = os.environ.get("API_TOKEN", "")
 UI_BACKEND = os.environ.get("UI_BACKEND", "adb").lower()
 APPIUM_URL = os.environ.get("APPIUM_URL", "http://127.0.0.1:4723")
-CONFIG_FILE = os.environ.get("CONFIG_FILE", "/etc/cloud-phone/config.json")
+DEFAULT_CONFIG_FILE = "/etc/cloud-phone/config.json"
+
+
+def config_file_path(env=None):
+    """`CONFIG_FILE`, else the name older units set (`CLOUD_PHONE_CONFIG`), else the default."""
+    env = os.environ if env is None else env
+    return env.get("CONFIG_FILE") or env.get("CLOUD_PHONE_CONFIG") or DEFAULT_CONFIG_FILE
+
+
+CONFIG_FILE = config_file_path()
 PROXY_SCRIPT = "/opt/cloud-phone-scripts/proxy-control.sh"
 JOB_TTL_SECONDS = int(os.environ.get("JOB_TTL_SECONDS", "3600"))
 JOB_MAX = int(os.environ.get("JOB_MAX", "500"))
@@ -2493,9 +2502,44 @@ def get_job(job_id):
 # Main
 # =============================================================================
 
+def _is_loopback(host):
+    import ipaddress
+
+    h = (host or "").strip().strip("[]")
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def startup_refusal(host, token, env=None):
+    """Why the Control API must not start with this bind and token, or None.
+
+    Beyond loopback, anyone who reaches the port could drive the phone (type,
+    install, read the screen), so a token is required there. A lab that
+    really wants an open phone says so with API_ALLOW_NO_TOKEN=1.
+    """
+    env = os.environ if env is None else env
+    if token or _is_loopback(host):
+        return None
+    if (env.get("API_ALLOW_NO_TOKEN") or "").strip().lower() in {"1", "true", "yes"}:
+        return None
+    return (f"refusing to listen on {host} without API_TOKEN: anyone who reaches this port "
+            "could drive the phone. Run scripts/ensure-api-token.sh --env-file "
+            "/etc/cloud-phone/control-api.env (the installers do), set API_HOST=127.0.0.1, "
+            "or API_ALLOW_NO_TOKEN=1 for a lab behind a firewall.")
+
+
 if __name__ == "__main__":
     host = os.environ.get("API_HOST", "127.0.0.1")
     port = int(os.environ.get("API_PORT", "8080"))
+    why = startup_refusal(host, API_TOKEN)
+    if why:
+        logger.error(why)
+        print(why, file=__import__("sys").stderr)
+        raise SystemExit(2)
     debug = os.environ.get("API_DEBUG", "false").lower() == "true"
     
     print(f"Starting Cloud Phone Control API on {host}:{port}")

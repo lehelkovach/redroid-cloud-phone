@@ -19,8 +19,9 @@ Rules, most important first:
    - prod;
    - the orchestrator's own VM.
 
-   `ORCH_SELF_OCID`, `ORCH_SELF_NAME` and this machine's hostname are
-   protected the same way. Every stop and start first reads the instance's
+   `ORCH_SELF_OCID`, `ORCH_SELF_NAME`, this machine's hostname and every
+   entry of `ORCH_HIBERNATE_DENYLIST` (names or OCIDs; it can only add to
+   the list in code, never remove from it) are protected the same way. Every stop and start first reads the instance's
    *live* OCI display name and checks it again, so a renamed instance or a
    stale record cannot slip through.
 3. **Never stop a host in use.** A host is not stopped while any of these
@@ -40,6 +41,11 @@ Rules, most important first:
 5. **Honest failures.** "Out of host capacity" on START is retried with
    bounded exponential backoff. If every retry fails, the caller gets
    `oci_capacity` and a plain sentence saying the phone is still stopped.
+
+6. **Instance principal only.** The OCI client authenticates as the
+   orchestrator's own instance (`ORCH_HIBERNATE_OCI_AUTH=instance_principal`,
+   the only accepted value): no user API key or `~/.oci/config` on a box. Any
+   other value turns hibernation off and `/hosts` says why.
 
 The OCI compute client, clock, sleep, HTTP probe and thread spawner are all
 injected, so the tests run against a fake without network or credentials.
@@ -72,6 +78,10 @@ STARTING = "STARTING"
 GONE = {"TERMINATED", "TERMINATING"}
 
 _OFF = {"0", "false", "no", "off"}
+
+# The one OCI auth mode hibernation accepts. A user API key on a phone or
+# orchestrator box would outlive the box and reach the whole tenancy.
+OCI_AUTH = "instance_principal"
 
 
 def _num(env, names, default, cast=float):
@@ -117,6 +127,8 @@ def config_from_env(env=None):
         "self_name": (env.get("ORCH_SELF_NAME") or "").strip(),
         "health_urls": urls,
         "resolve_every": _num(env, ("ORCH_HIBERNATE_RESOLVE_SECONDS",), 600),
+        "denylist": _split(env.get("ORCH_HIBERNATE_DENYLIST") or ""),
+        "oci_auth": (env.get("ORCH_HIBERNATE_OCI_AUTH") or OCI_AUTH).strip().lower() or OCI_AUTH,
     }
 
 
@@ -125,10 +137,15 @@ def is_protected(name, ocid=None, config=None):
     config = config or {}
     if ocid and config.get("self_ocid") and ocid == config["self_ocid"]:
         return True
+    deny = config.get("denylist") or []
+    if ocid and ocid in deny:
+        return True
     name = (name or "").strip()
     if not name:
         return False
     if any(p.search(name) for p in PROTECTED_NAME_PATTERNS):
+        return True
+    if any(entry.lower() in name.lower() for entry in deny if not _is_ocid(entry)):
         return True
     for own in (config.get("self_name"), config.get("_hostname")):
         if own and name.lower() == own.lower():
@@ -167,23 +184,16 @@ def _default_spawn(fn, name):
 
 
 def default_compute_client(env=None):
-    """A bare OCI ComputeClient: instance principal first, else ~/.oci/config."""
-    env = os.environ if env is None else env
+    """A bare OCI ComputeClient, authenticated as this instance (instance principal).
+
+    There is no fallback to `~/.oci/config` or any user API key: hibernation
+    runs on an OCI box with its own identity, or not at all. Without an
+    instance principal this raises, the caller logs it, and nothing is stopped.
+    """
     import oci  # type: ignore  # lazy: only when a host is actually managed
 
-    mode = (env.get("ORCH_OCI_PROVIDER_AUTH", "auto").strip().lower() or "auto")
-    if mode in {"auto", "instance_principal"}:
-        try:
-            signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
-            return oci.core.ComputeClient({"region": getattr(signer, "region", None)}, signer=signer)
-        except Exception:  # noqa: BLE001 - fall back to the config file under auto
-            if mode == "instance_principal":
-                raise
-    cfg = oci.config.from_file(
-        file_location=env.get("ORCH_OCI_CONFIG", os.path.expanduser("~/.oci/config")),
-        profile_name=env.get("ORCH_OCI_PROFILE", "DEFAULT"),
-    )
-    return oci.core.ComputeClient(cfg)
+    signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
+    return oci.core.ComputeClient({"region": getattr(signer, "region", None)}, signer=signer)
 
 
 class _WakeFailure(Exception):
@@ -216,7 +226,8 @@ class Hibernator:
     # ------------------------------------------------------------- config
     @property
     def active(self):
-        return bool(self.config.get("enabled")) and bool(self.config.get("allowlist"))
+        return (bool(self.config.get("enabled")) and bool(self.config.get("allowlist"))
+                and self.config.get("oci_auth", OCI_AUTH) == OCI_AUTH)
 
     def compute(self):
         if self._compute is None:
@@ -654,9 +665,15 @@ class Hibernator:
             return {"enabled": False}
         if not self.config.get("allowlist"):
             return {"enabled": True, "active": False, "reason": "ORCH_HIBERNATE_ALLOWLIST is empty"}
+        auth = self.config.get("oci_auth", OCI_AUTH)
+        if auth != OCI_AUTH:
+            return {"enabled": True, "active": False, "oci_auth": auth,
+                    "reason": f"ORCH_HIBERNATE_OCI_AUTH={auth}: only {OCI_AUTH} is accepted "
+                              "(no user API keys on a box); hibernation is off"}
         with self._lock:
             hosts = [self._public(h) for h in self._hosts.values()]
         return {"enabled": True, "active": True, "idle_minutes": self.config["idle_seconds"] / 60,
+                "oci_auth": auth, "denylist_entries": len(self.config.get("denylist") or []),
                 "hosts": hosts}
 
     def run_forever(self, stop_event=None):
