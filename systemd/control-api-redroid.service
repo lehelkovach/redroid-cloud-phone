@@ -1,6 +1,6 @@
 [Unit]
 Description=Cloud Phone Control API (Redroid GApps phones)
-Documentation=docs/RUNTIME-SPLIT.md
+Documentation=https://github.com/lehelkovach/redroid-cloud-phone/blob/master/docs/architecture.md
 # After either phone unit, but Wants neither: wanting redroid-container.service
 # here started the plain phone, whose Conflicts= then stopped the GApps phone
 # (found booting the GApps phone on OCI A1, 2026-10-30).
@@ -10,7 +10,9 @@ PartOf=redroid-cloud-phone.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/cloud-phone-api
-ExecStartPre=/bin/bash -c 'adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true'
+# ADB_CONNECT comes from the env files (the installer writes 127.0.0.1:<--adb-port>);
+# $$ leaves the expansion to bash, after systemd has loaded them.
+ExecStartPre=/bin/bash -c 'adb connect "$${ADB_CONNECT:-127.0.0.1:5555}" >/dev/null 2>&1 || true'
 ExecStart=/opt/cloud-phone-api/venv/bin/python server.py
 Restart=on-failure
 RestartSec=5
@@ -20,13 +22,17 @@ Environment=API_HOST=0.0.0.0
 Environment=API_PORT=8080
 Environment=ADB_CONNECT=127.0.0.1:5555
 Environment=CLOUD_PHONE_RUNTIME=redroid
-Environment=CLOUD_PHONE_CONFIG=/etc/cloud-phone/config.json
+Environment=CONFIG_FILE=/etc/cloud-phone/config.json
 Environment=LOG_LEVEL=INFO
 Environment=CLOUD_PHONE_VERBOSE=1
 Environment=APPIUM_URL=http://127.0.0.1:4723
 Environment=VNC_PORT=5900
 EnvironmentFile=-/etc/default/redroid-cloud-phone
-ExecStartPost=/bin/bash -c 'for i in {1..10}; do curl -sf http://127.0.0.1:8080/health && exit 0; sleep 2; done; exit 1'
+# API_TOKEN (and an optional API_HOST) live here, mode 0600, generated on the host by
+# scripts/ensure-api-token.sh. Read last, so it wins. Without API_TOKEN the Control
+# API refuses to listen beyond loopback.
+EnvironmentFile=-/etc/cloud-phone/control-api.env
+ExecStartPost=/bin/bash -c 'h=$${API_HOST:-127.0.0.1}; case $$h in 0.0.0.0|::) h=127.0.0.1;; esac; for i in {1..10}; do curl -sf http://$$h:$${API_PORT:-8080}/health >/dev/null && exit 0; sleep 2; done; exit 1'
 
 [Install]
 WantedBy=redroid-cloud-phone.target

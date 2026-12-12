@@ -181,8 +181,13 @@ whose name starts with `cloud-phone-`. `deploy-fleet` writes
 
 ## Run the orchestrator against OCI
 
-The orchestrator has no systemd unit. Run it on a machine that has the `oci`
-CLI and the variables above:
+On a host, install it as a systemd unit with persistent state:
+`sudo ./scripts/install-orchestrator.sh [--with-oci] [--enable]` (system user
+`cloudphone`, code and venv in `/opt/redroid-cloud-phone`,
+`/etc/cloud-phone/orchestrator.env` with a generated `ORCH_API_TOKEN`,
+`/etc/cloud-phone/hibernate.env`, state in `/var/lib/cloud-phone-orchestrator`;
+it starts only with `--enable`). For a one-off run from a machine that has the
+`oci` CLI and the variables above:
 
 ```bash
 export REDROID_GOLDEN_IMAGE_ID=<redroid image ocid>
@@ -278,15 +283,19 @@ even when the allowlist is set.
 
 ### Setting it up
 
-In `/etc/cloud-phone/orchestrator.env` on the orchestrator VM:
+In `/etc/cloud-phone/hibernate.env` on the orchestrator VM (template:
+`config/hibernate.env.example`, installed by `install-orchestrator.sh`; the
+unit reads it after `orchestrator.env`):
 
 ```
 ORCH_HIBERNATE_ALLOWLIST=cloud-phone-gapps-a1,cloud-phone-agent-6c58
 ORCH_OCI_COMPARTMENT_ID=<compartment OCID>       # lets names resolve to instances
 ORCH_SELF_OCID=<this orchestrator's instance OCID>
 ORCH_HIBERNATE_HEALTH_URLS=cloud-phone-gapps-a1=http://<phone private ip>:8080
-ORCH_STATE_DB=/var/lib/cloud-phone-orchestrator/state.db
-# optional: HIBERNATE_IDLE_MIN=10  HIBERNATE_WAKE_TIMEOUT=240
+ORCH_HIBERNATE_DENYLIST=cloud-phone-agent-6c58   # extra names never touched (adds to the code's list)
+HIBERNATE_IDLE_MIN=10
+ORCH_HIBERNATE_OCI_AUTH=instance_principal       # the only accepted value
+# optional: HIBERNATE_WAKE_TIMEOUT=240
 ```
 
 Each allowlist entry is an instance OCID or an OCI display name. A name is
@@ -302,15 +311,70 @@ started, even when allowlisted (`hibernate.PROTECTED_NAME_PATTERNS`):
 - any display name containing `omnistream`;
 - `ksg-main-eb91` (prod);
 - any name starting with `cloud-phone-orch` (the orchestrator itself);
-- `ORCH_SELF_OCID`, `ORCH_SELF_NAME`, and this machine's hostname.
+- `ORCH_SELF_OCID`, `ORCH_SELF_NAME`, and this machine's hostname;
+- every entry of `ORCH_HIBERNATE_DENYLIST` (it adds; it cannot remove).
 
 The live OCI display name is read and checked again right before every
 SOFTSTOP, STOP and START.
 
-**IAM.** Power actions on the phone hosts need `INSTANCE_POWER_ACTIONS`.
-The `manage instance-family` grant from the provider policy above covers it
-when the hosts are in that compartment. Otherwise add
-`Allow dynamic-group <orchestrator group> to use instances in compartment <c>`.
+**IAM.** Hibernation authenticates as the orchestrator's own instance and
+nothing else (`ORCH_HIBERNATE_OCI_AUTH=instance_principal`, set by the unit;
+no `~/.oci/config` fallback, even when the phone provider has one). The
+`manage instance-family` grant from the provider policy above covers it when
+the hosts are in that compartment; when hibernation is all the box does, use
+the narrower policy below instead.
+
+### Least-privilege IAM for the waker
+
+*Documented, NOT applied.* Applying it is the owner's step (it changes the
+tenancy's IAM). Placeholders in `<>`; no OCID belongs in this repo.
+
+The OCI calls `orchestrator/hibernate.py` makes, and the permission each needs
+(OCI Core Services policy reference):
+
+| Call | Used for | Permission | Lowest verb on `instances` |
+|---|---|---|---|
+| `GetInstance` | read `lifecycle_state` and the live display name before every action | `INSTANCE_READ` | `read` |
+| `ListInstances` | resolve an allowlist *name* in `ORCH_OCI_COMPARTMENT_ID` (not needed when the allowlist holds OCIDs) | `INSTANCE_READ` | `read` |
+| `InstanceAction` (`SOFTSTOP`, `STOP`, `START`) | stop an idle host, start it on the next use | `INSTANCE_POWER_ACTIONS` | `use` |
+
+Nothing else: no launch, terminate, image, network or volume call.
+
+1. A dynamic group that matches only the waker (the orchestrator VM):
+
+   ```
+   Name: oslo-phone-waker
+   Matching rule: ALL {instance.id = '<waker instance OCID>'}
+   ```
+
+2. A defined tag on each phone host it may stop and start (policies cannot
+   condition on freeform tags): tag namespace `oslo`, key `hibernate`, value
+   `yes` on `cloud-phone-gapps-a1` only. Restrict who may use the `oslo` tag
+   namespace, since setting the tag grants the power action.
+
+3. The policy, in the phones' compartment:
+
+   ```
+   Allow dynamic-group oslo-phone-waker to read instances in compartment <phones compartment> where request.permission = 'INSTANCE_READ'
+   Allow dynamic-group oslo-phone-waker to use instances in compartment <phones compartment> where all {request.permission = 'INSTANCE_POWER_ACTIONS', target.resource.tag.oslo.hibernate = 'yes'}
+   ```
+
+   With OCIDs (not names) in `ORCH_HIBERNATE_ALLOWLIST`, no `ListInstances` is
+   made, so the first statement can carry the tag condition too
+   (`where all {request.permission = 'INSTANCE_READ', target.resource.tag.oslo.hibernate = 'yes'}`);
+   a List call cannot be filtered by a target tag, so with names it cannot.
+
+Why a tag and not the instance id: as of 2026-12-12 the Core Services policy
+reference lists no `target.instance.id` variable for instances (its
+instance-specific variables are `target.image.id` and
+`target.boot-volume.kms-key.id`), and the general variables offer
+`target.resource.tag`, `target.compartment.id` and `request.permission`, not a
+target resource id. A dedicated compartment holding only the phone hosts is the
+other way to scope it (then the tag condition can go). Check either with a
+harmless call before relying on it: from the waker, `oci compute instance get`
+on an untagged instance should be allowed (read) and `oci compute instance
+action --action SOFTSTOP` on it refused (do this on a test instance, not
+prod). The hard denylist in code stays the second line of defence either way.
 
 ### Behaviour
 
