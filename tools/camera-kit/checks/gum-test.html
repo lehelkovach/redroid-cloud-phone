@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- gum-test.html: pass/fail check 3, getUserMedia front and back. DRAFT, NOT RUN.
+     Serve from the host and reach it as http://localhost (a secure context):
+       python3 -m http.server 8000 --directory checks &
+       adb -s $ADB reverse tcp:8000 tcp:8000
+       adb -s $ADB shell am start -a android.intent.action.VIEW -d http://localhost:8000/gum-test.html
+     Needs a browser that implements getUserMedia (Chrome from Play, or a
+     Firefox build); grant the camera prompt. The result is written into the
+     page title and #out, so the Control API UI dump can read it. -->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>gum: running</title>
+<pre id="out">running…</pre>
+<video id="v" playsinline muted autoplay width="320"></video>
+<canvas id="c" width="64" height="36" hidden></canvas>
+<script>
+const out = document.getElementById('out'), v = document.getElementById('v'), c = document.getElementById('c');
+async function probe(facingMode) {
+  const r = { facingMode, ok: false };
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: facingMode } } });
+    const t = s.getVideoTracks()[0]; const st = t.getSettings();
+    r.label = t.label; r.reported = st.facingMode || null; r.size = `${st.width}x${st.height}`;
+    v.srcObject = s; await v.play(); await new Promise(z => setTimeout(z, 1500));
+    const g = c.getContext('2d'); g.drawImage(v, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height).data; let R = 0, G = 0, B = 0;
+    for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
+    const n = d.length / 4; r.meanRGB = [R / n | 0, G / n | 0, B / n | 0];
+    r.ok = t.readyState === 'live' && (r.meanRGB[0] + r.meanRGB[1] + r.meanRGB[2]) > 30;
+    s.getTracks().forEach(x => x.stop());
+  } catch (e) { r.error = `${e.name}: ${e.message}`; }
+  return r;
+}
+(async () => {
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').length;
+  const env = await probe('environment'), user = await probe('user');
+  const pass = env.ok && user.ok;
+  out.textContent = JSON.stringify({ pass, videoinputs: devs, environment: env, user }, null, 1);
+  document.title = 'gum: ' + (pass ? 'PASS' : 'FAIL');
+})();
+</script>

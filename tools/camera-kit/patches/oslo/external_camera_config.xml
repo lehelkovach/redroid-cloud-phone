@@ -1,0 +1,33 @@
+<!-- oslo: default external camera config baked into the image.
+     Based on droidpool's device/redroid-patches/external_camera_config.xml (MIT).
+     A per-container copy is bind-mounted over /vendor/etc/external_camera_config.xml
+     by host/run-camera-phone.sh, with the <ignore> list and CameraIdOffset for that
+     phone's own two nodes. This default assumes /dev/video20 (back) and
+     /dev/video21 (front) and maps them to camera ids 0 and 1.
+     CameraIdOffset is parsed with atoi into a uint32_t; a negative value works
+     by unsigned wrap-around in ExternalCameraDevice / ExternalCameraProvider
+     (read in source, NOT tested). If it misbehaves, drop it: ids become 120/121,
+     which Camera1 and CameraX still handle, but apps that hard-code "0" do not.
+     No double hyphens inside XML comments. -->
+<ExternalCamera>
+    <Provider>
+        <CameraIdOffset>-20</CameraIdOffset>
+        <ignore>
+        </ignore>
+    </Provider>
+    <Device>
+        <MaxJpegBufferSize bytes="3145728"/>
+        <NumVideoBuffers count="4"/>
+        <NumStillBuffers count="2"/>
+        <!-- fpsBound 30: the HAL drops a node whose reported fps exceeds the bound
+             (droidpool commit 6cf31d1). The feed sets the real rate. -->
+        <FpsList>
+            <Limit width="640" height="480" fpsBound="30.0"/>
+            <Limit width="1280" height="720" fpsBound="30.0"/>
+        </FpsList>
+        <!-- 0 suits our landscape-natural phones (redroid_width 1280 x height 720).
+             For portrait phones use 90 (back) / 270 (front) via
+             ro.vendor.camera.ext.orientation.<N>. -->
+        <Orientation degree="0"/>
+    </Device>
+</ExternalCamera>

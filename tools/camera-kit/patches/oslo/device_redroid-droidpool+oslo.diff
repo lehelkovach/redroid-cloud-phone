@@ -1,0 +1,65 @@
+diff --git a/manifest.xml b/manifest.xml
+index 370982d..bfaa8b9 100644
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -44,4 +44,9 @@
+             <instance>default</instance>
+         </interface>
+     </hal>
++    <hal format="aidl">
++        <name>android.hardware.camera.provider</name>
++        <version>1</version>
++        <fqname>ICameraProvider/external/0</fqname>
++    </hal>
+ </manifest>
+diff --git a/redroid.mk b/redroid.mk
+index 7e6c7d2..aed0c35 100644
+--- a/redroid.mk
++++ b/redroid.mk
+@@ -132,3 +132,42 @@ $(call inherit-product-if-exists, product.mk)
+ $(call inherit-product, vendor/redroid/vendor.mk)
+ 
+ $(call inherit-product, device/redroid-prebuilts/prebuilts.mk)
++
++# 外接摄像头：画面来自宿主的 v4l2loopback（RTSP → ffmpeg → /dev/videoN），
++# 容器以 --device 拿到该节点。用 AOSP 现成的 external provider，不写 HAL 代码。
++#
++# 用 AIDL 版而不是 HIDL 的 @2.7-external-service：Android 14 的 camera
++# provider 已转 AIDL，HIDL 那个模块虽然还在 Android.bp 里，但对这个 product
++# 并没有产出（module-info.json 里只有 -V1-external-service 与
++# @2.7-external-vsock-service）。写 HIDL 的话编译不报错，产物里却没有
++# 二进制，要到设备上才发现 HAL 根本没起。
++#
++# 只拷 camera.external.xml：它本身就声明了 android.hardware.camera.any，
++# 而 camera.any.xml 这个文件在 AOSP 14 里并不存在（写上去 ninja 直接报
++# missing and no known rule to make it）。
++PRODUCT_PACKAGES += \
++    android.hardware.camera.provider-V1-external-service
++
++PRODUCT_COPY_FILES += \
++    frameworks/native/data/etc/android.hardware.camera.external.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.external.xml \
++    $(LOCAL_PATH)/external_camera_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/external_camera_config.xml
++
++# media_profiles：没有它相机应用打不开（见 apply-camera.sh 注释）。
++# 拷到 vendor/etc，命中 MediaProfiles 的搜索序（product/odm/vendor/system）。
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/media_profiles_V1_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml
++
++# oslo: camera features. android.hardware.camera (back) and .front, so Play does
++# not filter apps that require a camera and CameraX's validator finds the
++# facings it is told exist. Pair with ro.vendor.camera.ext.facing.<N>.
++PRODUCT_COPY_FILES += \
++    frameworks/native/data/etc/android.hardware.camera.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.xml \
++    frameworks/native/data/etc/android.hardware.camera.front.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.front.xml \
++    $(LOCAL_PATH)/init.camera-ext.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.camera-ext.rc \
++    $(LOCAL_PATH)/camera-ext-nodes.sh:$(TARGET_COPY_OUT_VENDOR)/bin/camera-ext-nodes.sh
++
++# oslo: defaults for a two-node phone (/dev/video20 back, /dev/video21 front).
++# Container arguments ro.vendor.camera.ext.*=... override these.
++PRODUCT_VENDOR_PROPERTIES += \
++    ro.vendor.camera.ext.facing.20=back \
++    ro.vendor.camera.ext.facing.21=front
+=== new file camera-ext-nodes.sh
+=== new file external_camera_config.xml
+=== new file init.camera-ext.rc
+=== new file media_profiles_V1_0.xml

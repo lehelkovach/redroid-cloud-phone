@@ -1,0 +1,82 @@
+diff --git a/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.cpp b/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.cpp
+index c962974..cf777e2 100644
+--- a/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.cpp
++++ b/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.cpp
+@@ -35,6 +35,7 @@
+ #include <aidlcommonsupport/NativeHandle.h>
+ #include <convert.h>
+ #include <linux/videodev2.h>
++#include <sys/mman.h>
+ #include <sync/sync.h>
+ #include <utils/Trace.h>
+ #include <deque>
+@@ -1155,6 +1156,17 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
+             return -errno;
+         }
+ 
++        // redroid/v4l2loopback：先 mmap 本 buffer，使其带上 V4L2_BUF_FLAG_MAPPED，
++        // 否则 v4l2loopback 的 vidioc_dqbuf 会以「not mapped」返回 EINVAL，
++        // 流配置失败。参数与 V4L2Frame::map 一致；munmap 在 stopV4l2StreamingLocked。
++        void* premapAddr = mmap(nullptr, buffer.length, PROT_READ, MAP_SHARED, mV4l2Fd.get(),
++                                buffer.m.offset);
++        if (premapAddr == MAP_FAILED) {
++            ALOGE("%s: premap buffer %d failed: %s", __FUNCTION__, i, strerror(errno));
++            return -errno;
++        }
++        mV4l2PremapAddrs.push_back(premapAddr);
++
+         if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_QBUF, &buffer)) < 0) {
+             ALOGE("%s: QBUF %d failed: %s", __FUNCTION__, i, strerror(errno));
+             return -errno;
+@@ -1465,6 +1477,12 @@ int ExternalCameraDeviceSession::v4l2StreamOffLocked() {
+     }
+     mV4L2BufferCount = 0;
+ 
++    // redroid/v4l2loopback：解除 configureV4l2StreamLocked 里的预 mmap
++    for (void* addr : mV4l2PremapAddrs) {
++        munmap(addr, mMaxV4L2BufferSize);
++    }
++    mV4l2PremapAddrs.clear();
++
+     // VIDIOC_STREAMOFF
+     v4l2_buf_type capture_type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+     if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_STREAMOFF, &capture_type)) < 0) {
+diff --git a/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.h b/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.h
+index e7eb799..cdcbb72 100644
+--- a/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.h
++++ b/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.h
+@@ -118,13 +118,21 @@ class ExternalCameraDeviceSession : public BnCameraDeviceSession, public OutputT
+ 
+     static const int kMaxProcessedStream = 2;
+     static const int kMaxStallStream = 1;
+-    static const uint32_t kMaxBytesPerPixel = 2;
++    static const uint32_t kMaxBytesPerPixel = 4;  // redroid: v4l2loopback 对 MJPG 按 32 位申报 sizeimage(4*w*h)，原值 2 会把它判成非法致预览失败，见本脚本头注释
+ 
+     class BufferRequestThread : public SimpleThread {
+       public:
+         BufferRequestThread(std::weak_ptr<OutputThreadInterface> parent,
+                             std::shared_ptr<ICameraDeviceCallback> callbacks);
+ 
++        // 必须在**派生类**析构里先停线程再让成员销毁。SimpleThread 是在它自己的
++        // 析构里 join 的，那时 mLock / mRequestCond 已经被这个类的析构毁掉了，
++        // 而 waitForNextRequest() 里的线程还在用它们，于是
++        //   FORTIFY: pthread_mutex_lock called on a destroyed mutex
++        // 同文件的 OutputThread 与 provider 的 HotplugThread 都是这么做的，
++        // 只有这个类漏了。
++        ~BufferRequestThread() override { requestExitAndWait(); }
++
+         int requestBufferStart(const std::vector<HalStreamBuffer>&);
+         int waitForBufferRequestDone(
+                 /*out*/ std::vector<HalStreamBuffer>*);
+@@ -338,6 +346,11 @@ class ExternalCameraDeviceSession : public BnCameraDeviceSession, public OutputT
+     double mV4l2StreamingFps = 0.0;
+     size_t mV4L2BufferCount = 0;
+ 
++    // redroid/v4l2loopback：configureV4l2StreamLocked 里对每个 V4L2 buffer 预先
++    // mmap 得到的地址。v4l2loopback 的 dqbuf 只返回带 V4L2_BUF_FLAG_MAPPED 的
++    // buffer，故必须在 DQBUF 前先 mmap；整个推流期间保活，stop 时 munmap。
++    std::vector<void*> mV4l2PremapAddrs;
++
+     static const int kBufferWaitTimeoutSec = 3;  // TODO: handle long exposure (or not allowing)
+     std::mutex mV4l2BufferLock;                  // protect the buffer count and condition below
+     std::condition_variable mV4L2BufferReturned;

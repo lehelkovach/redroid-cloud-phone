@@ -1,0 +1,14 @@
+# oslo: open the v4l2 nodes to the camera HAL before it starts.
+# droidpool (commit f5fb958) saw /dev/videoN as root:root 0600 inside the
+# container although the host had 0666, and fixed it with a docker exec chmod
+# after every (re)start. This does the same from inside the image. UNVERIFIED.
+on early-boot
+    exec -- /vendor/bin/camera-ext-nodes.sh
+
+# Re-scan after the host feed (re)starts:  setprop vendor.camera.ext.rescan 1
+# (same effect as droidpool's  setprop ctl.restart vendor.camera.provider-ext,
+# with the chmod first).
+on property:vendor.camera.ext.rescan=1
+    exec -- /vendor/bin/camera-ext-nodes.sh
+    restart vendor.camera.provider-ext
+    setprop vendor.camera.ext.rescan 0

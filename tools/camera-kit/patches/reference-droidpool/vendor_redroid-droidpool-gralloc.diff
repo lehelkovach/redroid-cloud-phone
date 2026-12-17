@@ -1,0 +1,128 @@
+diff --git a/gralloc/gralloc.cpp b/gralloc/gralloc.cpp
+index 68fb249..f4753b9 100644
+--- a/gralloc/gralloc.cpp
++++ b/gralloc/gralloc.cpp
+@@ -67,6 +67,10 @@ extern int gralloc_register_buffer(gralloc_module_t const* module,
+ 
+ extern int gralloc_unregister_buffer(gralloc_module_t const* module,
+         buffer_handle_t handle);
++extern int gralloc_lock_ycbcr(gralloc_module_t const* module,
++        buffer_handle_t handle, int usage,
++        int l, int t, int w, int h,
++        struct android_ycbcr* ycbcr);
+ 
+ /*****************************************************************************/
+ 
+@@ -89,6 +93,7 @@ struct private_module_t HAL_MODULE_INFO_SYM = {
+         .unregisterBuffer = gralloc_unregister_buffer,
+         .lock = gralloc_lock,
+         .unlock = gralloc_unlock,
++        .lock_ycbcr = gralloc_lock_ycbcr,
+     },
+     .framebuffer = 0,
+     .flags = 0,
+@@ -161,6 +166,16 @@ static int gralloc_alloc(alloc_device_t* dev,
+         case HAL_PIXEL_FORMAT_YV12:
+             bytesPerPixel = 2;
+             break;
++        case HAL_PIXEL_FORMAT_YCbCr_420_888:
++        case HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED:
++            // redroid: 相机 YUV / 隐式格式。原落 default 被 EINVAL，导致相机所有
++            // 输出缓冲分配失败。按 2 bpp 足量分配（>= 12-bit YUV420），走 ashmem。
++            bytesPerPixel = 2;
++            break;
++        case HAL_PIXEL_FORMAT_BLOB:
++            // JPEG blob：线性缓冲，width 即字节数、height=1。
++            bytesPerPixel = 1;
++            break;
+         default:
+             return -EINVAL;
+     }
+@@ -176,6 +191,12 @@ static int gralloc_alloc(alloc_device_t* dev,
+         return err;
+     }
+ 
++    // redroid: 存下相机 lock_ycbcr 需要的几何信息
++    private_handle_t* hnd = (private_handle_t*)*pHandle;
++    hnd->format = format;
++    hnd->width = width;
++    hnd->height = height;
++    hnd->aligned_w = (int)stride;
+     *pStride = stride;
+     return 0;
+ }
+diff --git a/gralloc/gralloc_priv.h b/gralloc/gralloc_priv.h
+index 2cd1007..4735b7a 100644
+--- a/gralloc/gralloc_priv.h
++++ b/gralloc/gralloc_priv.h
+@@ -77,6 +77,11 @@ struct private_handle_t {
+     // FIXME: the attributes below should be out-of-line
+     uint64_t base __attribute__((aligned(8)));
+     int     pid;
++    // redroid: 相机 lock_ycbcr 用 —— alloc 时填
++    int     format;
++    int     width;
++    int     height;
++    int     aligned_w;
+ 
+ #ifdef __cplusplus
+     static inline int sNumInts() {
+@@ -87,7 +92,8 @@ struct private_handle_t {
+ 
+     private_handle_t(int fd, int size, int flags) :
+         fd(fd), magic(sMagic), flags(flags), size(size), offset(0),
+-        base(0), pid(getpid())
++        base(0), pid(getpid()),
++        format(0), width(0), height(0), aligned_w(0)
+     {
+         version = sizeof(native_handle);
+         numInts = sNumInts();
+diff --git a/gralloc/mapper.cpp b/gralloc/mapper.cpp
+index ee3e40e..d21b2ba 100644
+--- a/gralloc/mapper.cpp
++++ b/gralloc/mapper.cpp
+@@ -175,6 +175,44 @@ int gralloc_lock(gralloc_module_t const* /*module*/,
+     return 0;
+ }
+ 
++// redroid: 相机取 YUV 帧要 lockYCbCr 拿平面指针。按存在 handle 里的几何返回
++// I420 平面布局（Y 全帧，其后 Cb、Cr；chroma_step=1）。HAL 写、应用读都经此，
++// 布局一致即可；缓冲按 2bpp 分配，足够放下 1.5bpp 的 YUV420。
++int gralloc_lock_ycbcr(gralloc_module_t const* /*module*/,
++        buffer_handle_t handle, int /*usage*/,
++        int /*l*/, int /*t*/, int /*w*/, int /*h*/,
++        struct android_ycbcr* ycbcr)
++{
++    if (private_handle_t::validate(handle) < 0)
++        return -EINVAL;
++    if (!ycbcr)
++        return -EINVAL;
++
++    private_handle_t* hnd = (private_handle_t*)handle;
++    uint8_t* base = (uint8_t*)hnd->base;
++    int ystride = hnd->aligned_w > 0 ? hnd->aligned_w : hnd->width;
++    int height = hnd->height;
++    int cstride = ystride / 2;
++    size_t ySize = (size_t)ystride * height;
++    size_t cSize = (size_t)cstride * (height / 2);
++
++    memset(ycbcr, 0, sizeof(*ycbcr));
++    ycbcr->ystride = ystride;
++    ycbcr->cstride = cstride;
++    ycbcr->chroma_step = 1;  // planar
++    ycbcr->y = base;
++    if (hnd->format == HAL_PIXEL_FORMAT_YV12) {
++        // YV12: Y, 然后 Cr(V), 再 Cb(U)
++        ycbcr->cr = base + ySize;
++        ycbcr->cb = base + ySize + cSize;
++    } else {
++        // I420 给 YCbCr_420_888 / IMPLEMENTATION_DEFINED: Y, Cb(U), Cr(V)
++        ycbcr->cb = base + ySize;
++        ycbcr->cr = base + ySize + cSize;
++    }
++    return 0;
++}
++
+ int gralloc_unlock(gralloc_module_t const* /*module*/,
+         buffer_handle_t handle)
+ {

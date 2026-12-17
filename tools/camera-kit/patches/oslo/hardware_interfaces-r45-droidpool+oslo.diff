@@ -1,0 +1,225 @@
+diff --git a/hardware/interfaces/camera/device/default/ExternalCameraDevice.cpp b/hardware/interfaces/camera/device/default/ExternalCameraDevice.cpp
+index 677fb42..b285685 100644
+--- a/hardware/interfaces/camera/device/default/ExternalCameraDevice.cpp
++++ b/hardware/interfaces/camera/device/default/ExternalCameraDevice.cpp
+@@ -24,6 +24,7 @@
+ #include <convert.h>
+ #include <linux/videodev2.h>
+ #include <regex>
++#include <cutils/properties.h>  // oslo: per-node facing
+ #include <set>
+ 
+ namespace android {
+@@ -50,6 +51,22 @@ const std::regex kDevicePathRE("/dev/video([0-9]+)");
+ 
+ std::string ExternalCameraDevice::kDeviceVersion = "1.1";
+ 
++namespace {
++// oslo/redroid: read ro.vendor.camera.ext.<key>.<N> for /dev/video<N>, then
++// ro.vendor.camera.ext.<key>; empty string when neither is set.
++std::string extCamProp(const std::string& devicePath, const char* key) {
++    char value[PROPERTY_VALUE_MAX] = {0};
++    std::smatch sm;
++    if (std::regex_match(devicePath, sm, kDevicePathRE)) {
++        std::string k = std::string("ro.vendor.camera.ext.") + key + "." + sm[1].str();
++        if (property_get(k.c_str(), value, "") > 0) return value;
++    }
++    std::string k = std::string("ro.vendor.camera.ext.") + key;
++    if (property_get(k.c_str(), value, "") > 0) return value;
++    return "";
++}
++}  // namespace
++
+ ExternalCameraDevice::ExternalCameraDevice(const std::string& devicePath,
+                                            const ExternalCameraConfig& config)
+     : mCameraId("-1"), mDevicePath(devicePath), mCfg(config) {
+@@ -416,7 +433,15 @@ status_t ExternalCameraDevice::initDefaultCharsKeys(
+     const uint8_t opticalStabilizationMode = ANDROID_LENS_OPTICAL_STABILIZATION_MODE_OFF;
+     UPDATE(ANDROID_LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, &opticalStabilizationMode, 1);
+ 
+-    const uint8_t facing = ANDROID_LENS_FACING_EXTERNAL;
++    // oslo/redroid: facing per node from sysprop; upstream hard-codes EXTERNAL,
++    // which CameraX DEFAULT_BACK/FRONT selectors and getUserMedia facingMode
++    // never match. Unset -> EXTERNAL (upstream behaviour).
++    uint8_t facing = ANDROID_LENS_FACING_EXTERNAL;
++    {
++        const std::string f = extCamProp(mDevicePath, "facing");
++        if (f == "back") facing = ANDROID_LENS_FACING_BACK;
++        else if (f == "front") facing = ANDROID_LENS_FACING_FRONT;
++    }
+     UPDATE(ANDROID_LENS_FACING, &facing, 1);
+ 
+     // android.noiseReduction
+@@ -469,7 +494,12 @@ status_t ExternalCameraDevice::initDefaultCharsKeys(
+     // natural display orientation. For devices with natural landscape display (ex: tablet/TV), the
+     // orientation should be 0. For devices with natural portrait display (phone), the orientation
+     // should be 270.
+-    const int32_t orientation = mCfg.orientation;
++    // oslo/redroid: per-node override, else the config's <Orientation>.
++    int32_t orientation = mCfg.orientation;
++    {
++        const std::string o = extCamProp(mDevicePath, "orientation");
++        if (o == "0" || o == "90" || o == "180" || o == "270") orientation = std::stoi(o);
++    }
+     UPDATE(ANDROID_SENSOR_ORIENTATION, &orientation, 1);
+ 
+     // android.shading
+diff --git a/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.cpp b/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.cpp
+index c962974..1a730f6 100644
+--- a/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.cpp
++++ b/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.cpp
+@@ -35,6 +35,8 @@
+ #include <aidlcommonsupport/NativeHandle.h>
+ #include <convert.h>
+ #include <linux/videodev2.h>
++#include <sys/mman.h>
++#include <cutils/properties.h>  // oslo: RGBA preview switch
+ #include <sync/sync.h>
+ #include <utils/Trace.h>
+ #include <deque>
+@@ -444,15 +446,28 @@ ScopedAStatus ExternalCameraDeviceSession::configureStreams(
+                 // No override
+                 out[i].overrideFormat = in_requestedConfiguration.streams[i].format;
+                 break;
+-            case PixelFormat::IMPLEMENTATION_DEFINED:
++            case PixelFormat::IMPLEMENTATION_DEFINED: {
+                 // Implementation Defined
+                 // This should look at the Stream's dataspace flag to determine the format or leave
+                 // it as is if the rest of the system knows how to handle a private format. To keep
+                 // this HAL generic, this is being overridden to YUV420
+                 out[i].overrideFormat = PixelFormat::YCBCR_420_888;
++                // oslo: RGBA preview. On redroid guest-GPU hosts YUV gralloc buffers may not
++                // render through ANGLE/SwiftShader; a stream a GPU or the composer will consume,
++                // and no encoder will, gets RGBA_8888 instead. UNVERIFIED; off unless
++                // ro.vendor.camera.ext.rgba_preview=1.
++                const int64_t u = static_cast<int64_t>(in_requestedConfiguration.streams[i].usage);
++                const int64_t gpuUse = static_cast<int64_t>(BufferUsage::GPU_TEXTURE) |
++                                       static_cast<int64_t>(BufferUsage::COMPOSER_OVERLAY);
++                const int64_t encUse = static_cast<int64_t>(BufferUsage::VIDEO_ENCODER);
++                if (property_get_bool("ro.vendor.camera.ext.rgba_preview", false) &&
++                    (u & gpuUse) != 0 && (u & encUse) == 0) {
++                    out[i].overrideFormat = PixelFormat::RGBA_8888;
++                }
+                 // Save overridden format in mStreamMap
+                 mStreamMap[in_requestedConfiguration.streams[i].id].format = out[i].overrideFormat;
+                 break;
++            }
+             default:
+                 ALOGE("%s: unsupported format 0x%x", __FUNCTION__,
+                       in_requestedConfiguration.streams[i].format);
+@@ -1155,6 +1170,18 @@ int ExternalCameraDeviceSession::configureV4l2StreamLocked(const SupportedV4L2Fo
+             return -errno;
+         }
+ 
++        // redroid/v4l2loopback：先 mmap 本 buffer，使其带上 V4L2_BUF_FLAG_MAPPED，
++        // 否则 v4l2loopback 的 vidioc_dqbuf 会以「not mapped」返回 EINVAL，
++        // 流配置失败。参数与 V4L2Frame::map 一致；munmap 在 stopV4l2StreamingLocked。
++        void* premapAddr = mmap(nullptr, buffer.length, PROT_READ, MAP_SHARED, mV4l2Fd.get(),
++                                buffer.m.offset);
++        if (premapAddr == MAP_FAILED) {
++            ALOGE("%s: premap buffer %d failed: %s", __FUNCTION__, i, strerror(errno));
++            return -errno;
++        }
++        mV4l2PremapAddrs.push_back(premapAddr);
++        mV4l2PremapLens.push_back(buffer.length);
++
+         if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_QBUF, &buffer)) < 0) {
+             ALOGE("%s: QBUF %d failed: %s", __FUNCTION__, i, strerror(errno));
+             return -errno;
+@@ -1465,6 +1492,14 @@ int ExternalCameraDeviceSession::v4l2StreamOffLocked() {
+     }
+     mV4L2BufferCount = 0;
+ 
++    // redroid/v4l2loopback：解除 configureV4l2StreamLocked 里的预 mmap
++    for (size_t k = 0; k < mV4l2PremapAddrs.size(); k++) {
++        munmap(mV4l2PremapAddrs[k], k < mV4l2PremapLens.size() ? mV4l2PremapLens[k]
++                                                                : mMaxV4L2BufferSize);
++    }
++    mV4l2PremapAddrs.clear();
++    mV4l2PremapLens.clear();
++
+     // VIDIOC_STREAMOFF
+     v4l2_buf_type capture_type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+     if (TEMP_FAILURE_RETRY(ioctl(mV4l2Fd.get(), VIDIOC_STREAMOFF, &capture_type)) < 0) {
+@@ -2919,6 +2954,41 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
+                     halBuf.acquireFence = relFence;
+                 }
+             } break;
++            case PixelFormat::RGBA_8888: {
++                // oslo: RGBA preview (see configureStreams). UNVERIFIED.
++                IMapper::Rect outRect{0, 0, static_cast<int32_t>(halBuf.width),
++                                      static_cast<int32_t>(halBuf.height)};
++                uint8_t* dst = static_cast<uint8_t*>(sHandleImporter.lock(
++                        *(halBuf.bufPtr), static_cast<uint64_t>(halBuf.usage), outRect));
++                if (dst == nullptr) {
++                    lk.unlock();
++                    return onDeviceError("%s: lock RGBA buffer failed", __FUNCTION__);
++                }
++                YCbCrLayout cropAndScaled;
++                int ret = cropAndScaleLocked(mYu12Frame, Size{halBuf.width, halBuf.height},
++                                             &cropAndScaled);
++                if (ret != 0) {
++                    sHandleImporter.unlock(*(halBuf.bufPtr));
++                    lk.unlock();
++                    return onDeviceError("%s: crop and scale failed!", __FUNCTION__);
++                }
++                // gralloc.redroid allocates RGBA with stride = align(width, 2) pixels and
++                // redroid has no mapper 4, so the stride cannot be queried here.
++                const int dstStride = static_cast<int>(((halBuf.width + 1) & ~1u) * 4);
++                ret = libyuv::I420ToABGR(  // libyuv ABGR == bytes R,G,B,A == RGBA_8888
++                        static_cast<uint8_t*>(cropAndScaled.y), cropAndScaled.yStride,
++                        static_cast<uint8_t*>(cropAndScaled.cb), cropAndScaled.cStride,
++                        static_cast<uint8_t*>(cropAndScaled.cr), cropAndScaled.cStride, dst,
++                        dstStride, halBuf.width, halBuf.height);
++                int relFence = sHandleImporter.unlock(*(halBuf.bufPtr));
++                if (relFence >= 0) {
++                    halBuf.acquireFence = relFence;
++                }
++                if (ret != 0) {
++                    lk.unlock();
++                    return onDeviceError("%s: I420ToABGR failed %d", __FUNCTION__, ret);
++                }
++            } break;
+             default:
+                 lk.unlock();
+                 return onDeviceError("%s: unknown output format %x", __FUNCTION__, halBuf.format);
+diff --git a/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.h b/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.h
+index e7eb799..4211672 100644
+--- a/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.h
++++ b/hardware/interfaces/camera/device/default/ExternalCameraDeviceSession.h
+@@ -118,13 +118,21 @@ class ExternalCameraDeviceSession : public BnCameraDeviceSession, public OutputT
+ 
+     static const int kMaxProcessedStream = 2;
+     static const int kMaxStallStream = 1;
+-    static const uint32_t kMaxBytesPerPixel = 2;
++    static const uint32_t kMaxBytesPerPixel = 4;  // redroid: v4l2loopback 对 MJPG 按 32 位申报 sizeimage(4*w*h)，原值 2 会把它判成非法致预览失败，见本脚本头注释
+ 
+     class BufferRequestThread : public SimpleThread {
+       public:
+         BufferRequestThread(std::weak_ptr<OutputThreadInterface> parent,
+                             std::shared_ptr<ICameraDeviceCallback> callbacks);
+ 
++        // 必须在**派生类**析构里先停线程再让成员销毁。SimpleThread 是在它自己的
++        // 析构里 join 的，那时 mLock / mRequestCond 已经被这个类的析构毁掉了，
++        // 而 waitForNextRequest() 里的线程还在用它们，于是
++        //   FORTIFY: pthread_mutex_lock called on a destroyed mutex
++        // 同文件的 OutputThread 与 provider 的 HotplugThread 都是这么做的，
++        // 只有这个类漏了。
++        ~BufferRequestThread() override { requestExitAndWait(); }
++
+         int requestBufferStart(const std::vector<HalStreamBuffer>&);
+         int waitForBufferRequestDone(
+                 /*out*/ std::vector<HalStreamBuffer>*);
+@@ -338,6 +346,12 @@ class ExternalCameraDeviceSession : public BnCameraDeviceSession, public OutputT
+     double mV4l2StreamingFps = 0.0;
+     size_t mV4L2BufferCount = 0;
+ 
++    // redroid/v4l2loopback：configureV4l2StreamLocked 里对每个 V4L2 buffer 预先
++    // mmap 得到的地址。v4l2loopback 的 dqbuf 只返回带 V4L2_BUF_FLAG_MAPPED 的
++    // buffer，故必须在 DQBUF 前先 mmap；整个推流期间保活，stop 时 munmap。
++    std::vector<void*> mV4l2PremapAddrs;
++    std::vector<size_t> mV4l2PremapLens;  // oslo: length each premap used
++
+     static const int kBufferWaitTimeoutSec = 3;  // TODO: handle long exposure (or not allowing)
+     std::mutex mV4l2BufferLock;                  // protect the buffer count and condition below
+     std::condition_variable mV4L2BufferReturned;
