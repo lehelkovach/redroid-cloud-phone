@@ -137,12 +137,6 @@ class InstallerContractTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("api_host: 10.0.0.7", r.stdout)
 
-    def test_cuttlefish_installer_sets_the_token_too(self):
-        text = (ROOT / "scripts" / "install-cuttlefish-cloud-phone.sh").read_text()
-        self.assertIn("ensure-api-token.sh", text)
-        unit = (ROOT / "systemd" / "control-api.service").read_text()
-        self.assertIn("EnvironmentFile=-/etc/cloud-phone/control-api.env", unit)
-
     def test_orchestrator_installer_dry_run(self):
         r = run(["bash", str(ROOT / "scripts" / "install-orchestrator.sh"), "--dry-run"])
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -198,9 +192,6 @@ class SystemdKnownIssueTests(unittest.TestCase):
         self.assertTrue(any("$${ADB_CONNECT" in line for line in pre))
         post = [line for line in u.splitlines() if line.startswith("ExecStartPost=")]
         self.assertTrue(any("$${API_PORT" in line for line in post), "health check follows API_PORT")
-
-    def test_cuttlefish_unit_uses_config_file(self):
-        self.assertNotIn("CLOUD_PHONE_CONFIG", self.unit("control-api.service"))
 
     def test_orchestrator_unit_reads_the_hibernate_file_and_is_instance_principal(self):
         u = self.unit("cloud-phone-orchestrator.service")

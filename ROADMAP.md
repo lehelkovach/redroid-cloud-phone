@@ -151,7 +151,7 @@ Some code comments and unit files still name old document paths:
 | `docs/RUNTIME-SPLIT.md` | [docs/architecture.md](docs/architecture.md) |
 | `docs/GAPPS.md` | [docs/gapps.md](docs/gapps.md) |
 | `docs/LOGGING.md` | [docs/logging.md](docs/logging.md) |
-| `docs/CUTTLEFISH_PHASE1.md`, `docs/CUTTLEFISH_PHASE2_RTMP_BRIDGE.md` | [docs/cuttlefish-ingest.md](docs/cuttlefish-ingest.md) (originals in `docs/archive/`) |
+| `docs/CUTTLEFISH_PHASE1.md`, `docs/CUTTLEFISH_PHASE2_RTMP_BRIDGE.md` | [docs/cuttlefish-ingest.md](https://github.com/lehelkovach/cuttlefish-cloud-phone/blob/main/docs/cuttlefish-ingest.md) (originals in `docs/archive/`) |
 | `docs/OPS-ORCHESTRATOR.md` | [docs/api/orchestrator.md](docs/api/orchestrator.md) (original in `docs/archive/`) |
 
 `.github/workflows/phone-lab-probe.yml` still has the maintainer's lab host

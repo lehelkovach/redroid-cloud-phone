@@ -4,7 +4,7 @@ The deploy scripts create (or reuse) an Ampere ARM64 instance, copy this repo
 to it over SSH, and install a phone stack with systemd units. This page covers
 the Redroid automation host, golden images, fleets and running the
 orchestrator against OCI. The Cuttlefish ingest host is in
-[cuttlefish-ingest.md](cuttlefish-ingest.md).
+[cuttlefish-ingest.md](https://github.com/lehelkovach/cuttlefish-cloud-phone/blob/main/docs/cuttlefish-ingest.md).
 
 ## Before you start
 
@@ -440,4 +440,4 @@ The first lease after a stop waits roughly the ETA.
 ```
 
 Requirements (`/dev/kvm`, host tools, guest image) and the ingest pipeline are
-in [cuttlefish-ingest.md](cuttlefish-ingest.md).
+in [cuttlefish-ingest.md](https://github.com/lehelkovach/cuttlefish-cloud-phone/blob/main/docs/cuttlefish-ingest.md).

@@ -11,7 +11,6 @@ and, in some cases, into the host.
 | 8080 | Control API | `127.0.0.1` when run with `api-run`; **`0.0.0.0` under the systemd units** | None unless `API_TOKEN` is set. The installers do not set it. |
 | 8090 | Orchestrator | `0.0.0.0` | None unless `ORCH_API_TOKEN` is set |
 | 5555 | Redroid ADB | **All interfaces** (Docker port mapping) | None. ADB has no authentication here. |
-| 1935 | RTMP ingest (Cuttlefish) | All interfaces | None. `allow publish all` in `config/nginx-rtmp.conf`. |
 | 8443, 15550-15599 | Cuttlefish WebRTC and control | As configured by `launch_cvd` | See Cuttlefish documentation |
 | 127.0.0.1:8081 | nginx status and health | Loopback only | None |
 

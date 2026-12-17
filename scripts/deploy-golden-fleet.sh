@@ -134,8 +134,8 @@ PY
     echo "${name}|${ip}" >> "$OUT_FILE"
 
     if [[ "$VERIFY_INGEST" == "true" && "$PLATFORM" == "cuttlefish" && -n "$ip" ]]; then
-        echo "[fleet] verifying ingest for $name ($ip) ..."
-        "$SCRIPT_DIR/verify-cuttlefish-ingest.sh" --vm "$ip" || true
+        echo "[fleet] checking Control API for $name ($ip); full ingest checks: cuttlefish-cloud-phone verify-ingest"
+        curl -fsS -m 10 "http://$ip:8080/health" >/dev/null || echo "[fleet] WARN: $name ($ip) Control API not healthy" >&2
     fi
     if [[ "$VERIFY_INGEST" != "true" && "$PLATFORM" == "redroid" && -n "$ip" && "$WAIT_CHECK" == "true" ]]; then
         echo "[fleet] verifying Redroid phone for $name ($ip) ..."

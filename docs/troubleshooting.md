@@ -145,40 +145,10 @@ private key at the same path without `.pub`.
 `create-golden-image.sh` looks the instance up by public IP in
 `COMPARTMENT_ID`. Check both.
 
-## Cuttlefish
+## Cuttlefish and the OBS camera ingest
 
-### `/dev/kvm is missing`
-
-The instance does not expose hardware virtualisation, and Cuttlefish cannot
-run on it. Check with `test -e /dev/kvm`. Use a shape or host that provides
-KVM.
-
-### `launch_cvd/cvd not found`
-
-This repo does not install the Cuttlefish host tools. Install them, then rerun
-the installer, or pass `--skip-tools-check` to install the rest first. See
-[cuttlefish-ingest.md](cuttlefish-ingest.md#what-you-must-supply).
-
-### ADB to the Cuttlefish guest does not connect
-
-- `cvd fleet` should list your instance (default `cvd-arm64-1`).
-- Connect to the serial it reports: `adb connect <serial>`.
-- Read the launch log: `/tmp/<instance-name>-launch.log`.
-- `control-api.service` uses `ADB_CONNECT=127.0.0.1:5555`. If the guest's
-  serial differs, override it with `sudo systemctl edit control-api.service`.
-
-### `dumpsys media.camera` reports no cameras
-
-The runtime check only looks for camera devices. Feeding the bridge output
-into the guest's cameras needs injector commands you provide
-([cuttlefish-ingest.md](cuttlefish-ingest.md#the-bridge)).
-
-### OBS cannot connect
-
-- TCP 1935 must be open in the security list for OBS's address.
-- On the host: `systemctl status nginx-rtmp.service` and
-  `curl -s http://127.0.0.1:8081/health` (expects `OK`).
-- Bridge logs: `sudo journalctl -u cuttlefish-rtmp-bridge.service -n 100 --no-pager`.
+These moved with the code to
+[cuttlefish-cloud-phone](https://github.com/lehelkovach/cuttlefish-cloud-phone/blob/main/docs/troubleshooting.md).
 
 ## Tests and CI
 

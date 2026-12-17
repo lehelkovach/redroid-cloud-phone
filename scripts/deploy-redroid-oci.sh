@@ -1,7 +1,7 @@
 #!/bin/bash
 # deploy-redroid-oci.sh
 # Create or reuse an OCI ARM64 instance and install Redroid + GApps automation stack.
-# Camera/mic ingest stays on Cuttlefish (deploy-cuttlefish-oci.sh).
+# Camera/mic ingest is on Cuttlefish, in the cuttlefish-cloud-phone repository.
 #
 # Usage:
 #   ./scripts/deploy-redroid-oci.sh [OPTIONS]

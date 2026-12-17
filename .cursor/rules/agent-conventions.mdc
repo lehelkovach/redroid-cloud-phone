@@ -1,0 +1,12 @@
+---
+description: Repository continuity and safe agent workflow
+alwaysApply: true
+---
+
+- Read `AGENTS.md` before working; it holds the authority list and the definition of done.
+- Use one branch or worktree per task and preserve unrelated changes.
+- When a change works, add one `.AGENT/changes/<date>-<slug>.md` note; never edit a shared changelog.
+- Write every audit, diagnosis, measurement or review to `.AGENT/reports/<date>-<slug>.md` and index it in `.AGENT/reports/README.md`.
+- Unfinished work: commit a `.AGENT/handoffs/<task>.md` handoff on the task's branch; find others with `python3 .AGENT/scripts/check.py --handoffs`.
+- Run `python3 .AGENT/scripts/check.py` before finishing.
+- Never print or commit secrets; document secret names only.

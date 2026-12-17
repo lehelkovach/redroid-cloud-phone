@@ -8,6 +8,19 @@ screenshots, app management and a labelled UI tree. An optional
 multi-step procedures against them. It is for developers who want phones they
 control end to end, rather than a hosted device farm.
 
+## Three repositories
+
+| Repository | What it holds | Use it for |
+|---|---|---|
+| **redroid-cloud-phone** (this one) | Redroid (Android in Docker) with Google Play baked into the image, the Control API, install and deploy scripts | Automation phones that need Play: install apps, sign in, drive the UI |
+| [cuttlefish-cloud-phone](https://github.com/lehelkovach/cuttlefish-cloud-phone) | Cuttlefish (Android in a KVM VM) whose camera and microphone show a live OBS stream, the same Control API | Apps that need a working camera (video calls, ID capture, QR) |
+| [oslo-orchestrator](https://github.com/lehelkovach/oslo-orchestrator) | Pools, per-user leases and isolation, routing, volumes, hibernate, OCI provisioning | Handing phones of either kind to users and agents |
+
+Both phone images answer the same Control API, so a client does not need to
+know which one it has. The orchestrator under `orchestrator/` here is a
+frozen copy kept until production moves to oslo-orchestrator; new
+orchestrator work goes there.
+
 ## How it fits together
 
 ```text
@@ -20,10 +33,8 @@ control end to end, rather than a hosted device farm.
   Control API :8080   ---- one per phone host, wraps adb
           |  adb (TCP 5555 / Cuttlefish adb)
           v
-  Android guest: Redroid container (Docker)  or  Cuttlefish VM (KVM)
-
-  OBS --RTMP :1935--> nginx-rtmp --> FFmpeg bridge --> camera/mic sinks
-                     (Cuttlefish hosts only)
+  Android guest: Redroid container (Docker)
+                 (Cuttlefish VM with camera ingest: cuttlefish-cloud-phone)
 ```
 
 ## Two runtimes
@@ -34,7 +45,7 @@ The project uses two Android runtimes for two jobs. See
 | Use | Runtime | Needs | Ports |
 |---|---|---|---|
 | Automation phone with Google Play | Redroid (`redroid/redroid:11.0.0-latest`, privileged Docker container) | Docker with the compose plugin, binder support in the host kernel, a GApps zip you supply | 5555 ADB, 8080 Control API |
-| Phone that receives a live camera/mic stream from OBS | Cuttlefish (`launch_cvd`) | `/dev/kvm`, Cuttlefish host tools and guest image you supply, nginx with the RTMP module, FFmpeg | 1935 RTMP, 8080 Control API, 8443 WebRTC, 15550-15599 TCP/UDP |
+| Phone that receives a live camera/mic stream from OBS | Cuttlefish, in [cuttlefish-cloud-phone](https://github.com/lehelkovach/cuttlefish-cloud-phone) | `/dev/kvm` | 1935 RTMP, 8080 Control API, 8443 WebRTC |
 
 The orchestrator sends requests with no `purpose` (or `purpose: "automation"`)
 to Redroid, and `purpose: "camera"` to Cuttlefish.
@@ -114,8 +125,8 @@ deletes the phone's data volume.
 ## Deploy to Oracle Cloud
 
 `./cloud-phone deploy-redroid` creates an ARM64 instance and installs Redroid,
-the Control API and systemd units. `./cloud-phone deploy` does the same for a
-Cuttlefish ingest host. You can then capture golden images and launch fleets
+the Control API and systemd units (Cuttlefish hosts: see
+cuttlefish-cloud-phone). You can then capture golden images and launch fleets
 from them. Read [docs/deploy-oci.md](docs/deploy-oci.md) and
 [SECURITY.md](SECURITY.md) first: the default install exposes ADB and an
 unauthenticated Control API on public ports.
@@ -132,8 +143,6 @@ unauthenticated Control API on public ports.
 | `host-check` | `scripts/check-redroid-host.sh` (read-only: binder, Docker, RAM, KVM) |
 | `verify-phone` | `scripts/verify-redroid-phone.sh` |
 | `deploy-redroid` | `scripts/deploy-redroid-oci.sh` |
-| `deploy` | `scripts/deploy-cuttlefish-oci.sh` |
-| `verify-ingest` | `scripts/verify-cuttlefish-ingest.sh` |
 | `prepare-golden`, `create-golden` | `scripts/prepare-golden-image.sh`, `scripts/create-golden-image.sh` |
 | `deploy-golden`, `deploy-fleet` | `scripts/deploy-from-golden.sh`, `scripts/deploy-golden-fleet.sh` |
 | `test` | `scripts/run-tests.sh` (offline test suites) |
@@ -149,7 +158,7 @@ variables ([docs/configuration.md](docs/configuration.md)).
 |---|---|
 | Local setup, step by step | [docs/getting-started.md](docs/getting-started.md) |
 | Deploy on Oracle Cloud, golden images, fleets | [docs/deploy-oci.md](docs/deploy-oci.md) |
-| Cuttlefish camera/mic ingest (OBS, RTMP) | [docs/cuttlefish-ingest.md](docs/cuttlefish-ingest.md) |
+| Cuttlefish camera/mic ingest (OBS, RTMP) | [cuttlefish-cloud-phone](https://github.com/lehelkovach/cuttlefish-cloud-phone) |
 | Google Play on Redroid, installing apps (by APK or from Play), options compared | [docs/GAPPS-AND-APP-INSTALL.md](docs/GAPPS-AND-APP-INSTALL.md) |
 | Pushing a GApps zip into a running phone | [docs/gapps.md](docs/gapps.md) |
 | Every environment variable | [docs/configuration.md](docs/configuration.md) |

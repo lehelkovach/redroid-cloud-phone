@@ -4,6 +4,16 @@ Notable changes, newest first. Dates are when the change was made on a branch.
 
 ## Unreleased
 
+### Changed
+
+- Redroid only (2026-12-17): the Cuttlefish phone and OBS camera ingest moved to
+  [cuttlefish-cloud-phone](https://github.com/lehelkovach/cuttlefish-cloud-phone)
+  and the orchestrator's new home is
+  [oslo-orchestrator](https://github.com/lehelkovach/oslo-orchestrator); the copy
+  in `orchestrator/` is frozen until production moves. `./cloud-phone deploy` and
+  `verify-ingest` point at the new repository. AGENTS.md and `.AGENT/` follow
+  agent-repo-boilerplate 2.1.
+
 ### Fixed
 
 - systemd Known issues (MOBILE-READY1): `redroid-cloud-phone.target` wants

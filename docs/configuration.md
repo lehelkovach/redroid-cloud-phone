@@ -36,7 +36,7 @@ Line references point at the code that reads each variable.
 
 ### Control API token
 
-Every installer (`install-redroid-cloud-phone.sh`, `install-cuttlefish-cloud-phone.sh`)
+The installer (`install-redroid-cloud-phone.sh`)
 runs `scripts/ensure-api-token.sh --env-file /etc/cloud-phone/control-api.env`:
 
 - no token there: one is generated on the host (32 random bytes, 64 hex characters)
@@ -213,7 +213,7 @@ Flags win over these. Details: [GAPPS-AND-APP-INSTALL.md](GAPPS-AND-APP-INSTALL.
 
 ## OCI deploy scripts
 
-Read by `deploy-redroid-oci.sh`, `deploy-cuttlefish-oci.sh`,
+Read by `deploy-redroid-oci.sh`,
 `deploy-from-golden.sh`, `deploy-golden-fleet.sh` and `create-golden-image.sh`.
 
 | Variable | Default | What it does | Read at |
@@ -239,8 +239,6 @@ variable in `.env.example` is not read by the deploy scripts.
 |---|---|---|---|
 | `API_PORT` | `8080` | Control API port checked by `verify-redroid-phone.sh` | `scripts/verify-redroid-phone.sh:13` |
 | `REQUIRE_GAPPS` | `false` | Same as `--require-gapps` | `scripts/verify-redroid-phone.sh:14` |
-| `VM_HOST`, `DEV_INSTANCE` | empty | Default host for the Cuttlefish validate, setup and bridge-test scripts | `scripts/cuttlefish-phase1-validate.sh:32` |
-| `SSH_KEY` | `~/.ssh/android_arm_cloud_phone_oci` | Private key for `verify-ingest` | `scripts/verify-cuttlefish-ingest.sh:30` |
 
 ## Tests
 
@@ -261,8 +259,6 @@ variable in `.env.example` is not read by the deploy scripts.
 | Host | File | Read by |
 |---|---|---|
 | Redroid | `/etc/default/redroid-cloud-phone` (written by the installer: `REDROID_NAME`, `ADB_PORT`, `REDROID_IMAGE`, `REDROID_COMPOSE_FILE`, `GAPPS_ZIP`, `CLOUD_PHONE_RUNTIME`) | `redroid-container.service`, `control-api-redroid.service` |
-| Cuttlefish | `/etc/default/cuttlefish-cloud-phone` (`CF_INSTANCE_NAME`, `CF_WEBRTC_PORT`, `RTMP_URL`, `FRONT_SINK_URI`, `BACK_SINK_URI`, `MIC_SINK_URI`) | `cuttlefish-launch.service`, `cuttlefish-rtmp-bridge.service` |
-| Cuttlefish | none; use `systemctl edit control-api.service` | `control-api.service` |
 
 Add `API_TOKEN=...` to `/etc/default/redroid-cloud-phone` on Redroid hosts.
 `control-api-redroid.service` sets `ADB_CONNECT=127.0.0.1:5555` itself, so if

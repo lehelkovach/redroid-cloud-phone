@@ -44,6 +44,7 @@ OFFLINE_SUITES=(
     "oci-provider:tests.test_oci_compute_provider"
     "hibernate:tests.test_hibernate"
     "mobile-ready:tests.test_mobile_ready"
+    "redroid-only:tests.test_redroid_only"
 )
 
 SCRIPT_SUITES=(

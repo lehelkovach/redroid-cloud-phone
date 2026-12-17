@@ -163,8 +163,8 @@ if [[ "$RUN_TESTS" == "true" ]]; then
         log_info "Running Redroid phone verification..."
         "$SCRIPT_DIR/verify-redroid-phone.sh" --vm "$PUBLIC_IP" || true
     else
-        log_info "Running ingest verification..."
-        "$SCRIPT_DIR/verify-cuttlefish-ingest.sh" --vm "$PUBLIC_IP" || true
+        log_info "Checking the Cuttlefish host's Control API..."
+        curl -fsS -m 10 "http://$PUBLIC_IP:8080/health" >/dev/null && log_info "Control API healthy on $PUBLIC_IP" || log_warn "Control API not healthy on $PUBLIC_IP; the camera checks live in cuttlefish-cloud-phone (verify-ingest)"
     fi
 fi
 

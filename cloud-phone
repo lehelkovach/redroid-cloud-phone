@@ -1,5 +1,5 @@
 #!/bin/bash
-# CLI for Redroid GApps automation phones and Cuttlefish ingest hosts.
+# CLI for Redroid phones with Google Play (redroid-cloud-phone).
 # See docs/RUNTIME-SPLIT.md
 
 set -euo pipefail
@@ -12,7 +12,9 @@ usage() {
 cloud-phone
 
 Redroid    = default OCI automation pool (GApps / Play / mobile IO).
-Cuttlefish = on-demand camera/mic ingest (nginx-rtmp + v4l2 sinks).
+Camera phones (Cuttlefish + OBS ingest): https://github.com/lehelkovach/cuttlefish-cloud-phone
+Pools, leases, routing: https://github.com/lehelkovach/oslo-orchestrator
+  (orchestrator-run below runs this repo's frozen copy until production moves)
 
 Usage:
   ./cloud-phone <command> [options]
@@ -27,10 +29,6 @@ Redroid (GApps automation pool):
   host-check        Read-only: can this host run Redroid (binder, Docker, RAM) / Cuttlefish (KVM)?
   verify-phone      Control API + optional GApps health on a Redroid host
   real-app-smoke    Install 3 F-Droid apps and drive them through the Control API (real phone)
-
-Cuttlefish (ingest, spawn only when a camera stream is needed):
-  deploy            Create/reuse OCI host and install Cuttlefish stack
-  verify-ingest     Verify runtime + RTMP video/audio ingest
 
 Either runtime:
   deploy-golden     Deploy a host from golden image (--platform redroid|cuttlefish)
@@ -49,8 +47,6 @@ Examples:
   GAPPS_ZIP=/opt/gapps/gapps.zip ./cloud-phone gapps-install --name redroid
   ./cloud-phone deploy-golden --platform redroid --image-id <ocid> --name phone-1
   ./cloud-phone test --coverage
-  ./cloud-phone deploy --name cuttlefish-source --ocpus 4 --memory 24
-  ./cloud-phone verify-ingest --vm <OCI_PUBLIC_IP>
 EOF
 }
 
@@ -67,17 +63,15 @@ case "$cmd" in
     deploy-redroid)
         run_script "$SCRIPTS_DIR/deploy-redroid-oci.sh" "$@"
         ;;
-    deploy)
-        run_script "$SCRIPTS_DIR/deploy-cuttlefish-oci.sh" "$@"
+    deploy|verify-ingest|bridge-test|obs-check)
+        echo "'$cmd' moved to cuttlefish-cloud-phone: https://github.com/lehelkovach/cuttlefish-cloud-phone" >&2
+        exit 2
         ;;
     deploy-golden)
         run_script "$SCRIPTS_DIR/deploy-from-golden.sh" "$@"
         ;;
     deploy-fleet)
         run_script "$SCRIPTS_DIR/deploy-golden-fleet.sh" "$@"
-        ;;
-    verify-ingest)
-        run_script "$SCRIPTS_DIR/verify-cuttlefish-ingest.sh" "$@"
         ;;
     verify-phone)
         run_script "$SCRIPTS_DIR/verify-redroid-phone.sh" "$@"

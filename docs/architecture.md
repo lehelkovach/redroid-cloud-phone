@@ -5,10 +5,9 @@
 | Component | Code | Runs where | Job |
 |---|---|---|---|
 | Control API | `api/server.py` (+ `ui_control.py`, `viewport.py`, `cloudphone_logging.py`) | Each phone host, port 8080 | HTTP wrapper around `adb` for one guest (or several, selected per request) |
-| Orchestrator | `orchestrator/server.py` (+ `procedures.py`, `runtimes.py`, `rules.py`) | Anywhere that can reach the phones, port 8090 | Pool of phones, per-user sessions, relays, procedures |
+| Orchestrator | `orchestrator/server.py` here is a frozen copy; new work in [oslo-orchestrator](https://github.com/lehelkovach/oslo-orchestrator) | Anywhere that can reach the phones, port 8090 | Pool of phones, per-user sessions, relays, procedures |
 | Redroid phone | `docker/redroid-compose.yml`, `scripts/redroid-up.sh` | Docker on the phone host | Android 11 in a privileged container, ADB on 5555 |
-| Cuttlefish phone | `scripts/cuttlefish-phase1-setup.sh`, `systemd/cuttlefish-launch.service` | KVM on the phone host | Android VM started with `launch_cvd`, WebRTC on 8443 |
-| Ingest | `config/nginx-rtmp.conf`, `scripts/cuttlefish-rtmp-bridge.sh` | Cuttlefish hosts | RTMP in on 1935, FFmpeg split into camera and mic feeds |
+| Cuttlefish phone and OBS ingest | [cuttlefish-cloud-phone](https://github.com/lehelkovach/cuttlefish-cloud-phone) | KVM on the phone host | Android VM with `launch_cvd`; RTMP in on 1935, FFmpeg into camera and mic |
 | Deploy tooling | `scripts/deploy-*.sh`, `scripts/*golden*.sh`, `systemd/` | Your machine and the hosts | Create OCI instances, install stacks, capture and launch golden images |
 
 The orchestrator talks only to Control APIs. Agents can talk to either.
@@ -98,7 +97,7 @@ build cost.
   run regardless of the RTMP setup.
 
 The original notes are in
-[archive/FUTURE_CONSIDERATIONS_CAMERA_STACK.md](archive/FUTURE_CONSIDERATIONS_CAMERA_STACK.md).
+[cuttlefish-cloud-phone docs/archive](https://github.com/lehelkovach/cuttlefish-cloud-phone/tree/main/docs/archive).
 
 ## Decision: fail closed on reused phones
 
