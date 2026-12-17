@@ -4,7 +4,34 @@ Notable changes, newest first. Dates are when the change was made on a branch.
 
 ## Unreleased
 
+### Fixed
+
+- systemd Known issues (MOBILE-READY1): `redroid-cloud-phone.target` wants
+  `control-api-redroid.service`; the Control API units set `CONFIG_FILE` (the
+  code also reads the old `CLOUD_PHONE_CONFIG`); `control-api-redroid` connects
+  ADB to `$ADB_CONNECT`, which the installer writes from `--adb-port`; the
+  units' health checks follow `API_HOST` / `API_PORT`.
+
 ### Added
+
+- MOBILE-READY1 (2026-12-12): the phone stack is ready for a short, mechanical
+  go-live. `scripts/ensure-api-token.sh` generates the Control API's
+  `API_TOKEN` on the host into `/etc/cloud-phone/control-api.env` (0600, never
+  printed; an existing or older token is kept or migrated, not rotated); both
+  installers run it, and the Control API refuses to listen beyond loopback
+  without a token (`API_ALLOW_NO_TOKEN=1` for a lab). `verify-redroid-phone.sh`
+  sends the token (`--token-file`, `$API_TOKEN`, or the box's env file) through
+  a header on stdin and says plainly when it is missing or rejected.
+  `scripts/install-orchestrator.sh` installs the orchestrator as
+  `cloud-phone-orchestrator.service` with persistent state, a generated
+  `ORCH_API_TOKEN` and `/etc/cloud-phone/hibernate.env` (template
+  `config/hibernate.env.example`, off as shipped); it starts only with
+  `--enable`. Hibernation gains `ORCH_HIBERNATE_DENYLIST` (adds to the hard
+  list) and authenticates by instance principal only
+  (`ORCH_HIBERNATE_OCI_AUTH`; no `~/.oci/config` fallback; any other value turns
+  it off). `docs/deploy-oci.md` documents a least-privilege IAM policy for the
+  waker (not applied). Tests: `tests/test_mobile_ready.py` (suite
+  `mobile-ready`).
 
 - Hibernate idle phone hosts, default off (2026-11-09): hosts named in
   `ORCH_HIBERNATE_ALLOWLIST` (OCIDs or OCI display names) are soft-stopped

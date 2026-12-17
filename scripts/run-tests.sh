@@ -43,6 +43,7 @@ OFFLINE_SUITES=(
     "user-volumes-real:tests.test_user_volumes_real"
     "oci-provider:tests.test_oci_compute_provider"
     "hibernate:tests.test_hibernate"
+    "mobile-ready:tests.test_mobile_ready"
 )
 
 SCRIPT_SUITES=(

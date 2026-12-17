@@ -10,14 +10,15 @@ Line references point at the code that reads each variable.
 
 | Variable | Default | What it does | Read at |
 |---|---|---|---|
-| `API_TOKEN` | empty | Bearer token required on every endpoint except `/health`, `/logs`, `/appium/status` and `/vnc/status`. **Empty means no authentication.** | `api/server.py:50` |
-| `API_HOST` | `127.0.0.1` | Listen address. The systemd units set `0.0.0.0`. | `api/server.py:1689` |
+| `API_TOKEN` | empty | Bearer token required on every endpoint except `/health`, `/logs`, `/appium/status` and `/vnc/status`. On a deployed host it lives in `/etc/cloud-phone/control-api.env` (0600), generated there by the installers. **Empty means no authentication, and the API then refuses to listen beyond loopback** (see [Control API token](#control-api-token)). | `api/server.py:55` |
+| `API_HOST` | `127.0.0.1` | Listen address. The systemd units set `0.0.0.0`; `install-redroid-cloud-phone.sh --api-host ADDR` (e.g. the private IP) writes it to `control-api.env`, which wins. | `api/server.py` `__main__` |
+| `API_ALLOW_NO_TOKEN` | unset | `1` lets a Control API without `API_TOKEN` listen beyond loopback (a lab behind its own firewall). Off by default. | `startup_refusal()` |
 | `API_PORT` | `8080` | Listen port | `api/server.py:1690` |
 | `API_DEBUG` | `false` | `true` runs Flask in debug mode | `api/server.py:1691` |
 | `ADB_CONNECT` | `127.0.0.1:5555` | ADB serial of the phone. A request can override it with the `X-Cloud-Phone-Adb` header. | `api/server.py:49` |
 | `UI_BACKEND` | `adb` | Default backend for `/ui/*` commands: `adb` or `appium` | `api/server.py:51` |
 | `APPIUM_URL` | `http://127.0.0.1:4723` | Appium server URL. Appium support is not wired up; see [api/control-api.md](api/control-api.md#appium). | `api/server.py:52` |
-| `CONFIG_FILE` | `/etc/cloud-phone/config.json` | JSON file behind `GET/POST /config` | `api/server.py:53` |
+| `CONFIG_FILE` | `/etc/cloud-phone/config.json` | JSON file behind `GET/POST /config`. The older name `CLOUD_PHONE_CONFIG` is read when `CONFIG_FILE` is unset. | `config_file_path()` |
 | `JOB_TTL_SECONDS` | `3600` | How long finished jobs are kept | `api/server.py:55` |
 | `JOB_MAX` | `500` | Maximum jobs kept in memory | `api/server.py:56` |
 | `PROFILES_DIR` | `/opt/cloud-phone/config/device-profiles` | Directory of `.prop` device profiles for `/device/identity` | `api/server.py:1297` |
@@ -33,8 +34,30 @@ Line references point at the code that reads each variable.
 | `APP_INSTALL_ALLOW_PRIVATE` | unset | `1`/`true`/`yes` lets install URLs resolve to private, loopback or link-local addresses (e.g. an internal mirror) | `api/server.py` |
 | `PLAY_INSTALL_TIMEOUT` | `600` | Default seconds `POST /apps/play/install` waits for Play to finish | `api/server.py` |
 
-The systemd units also set `CLOUD_PHONE_CONFIG`, but the code reads
-`CONFIG_FILE`, so that setting has no effect.
+### Control API token
+
+Every installer (`install-redroid-cloud-phone.sh`, `install-cuttlefish-cloud-phone.sh`)
+runs `scripts/ensure-api-token.sh --env-file /etc/cloud-phone/control-api.env`:
+
+- no token there: one is generated on the host (32 random bytes, 64 hex characters)
+  and written with mode 0600; it is never printed;
+- a token already there, or in `/etc/default/redroid-cloud-phone` from an older
+  install (`--migrate-from`): it is kept, so a live phone's callers keep working.
+
+Both Control API units read `/etc/cloud-phone/control-api.env` last. Callers
+need the same value: OSLO's `CLOUD_PHONE_API_TOKEN`, the orchestrator's
+`ORCH_CONTROL_API_TOKEN`. Copy it with `sudo` on the phone host; never paste it
+in a chat or a ticket. `verify-redroid-phone.sh --local` (with sudo) reads it
+from the same file and sends it through a header on stdin.
+
+Without a token, `api/server.py` refuses to listen on anything but loopback
+(`startup_refusal`), unless `API_ALLOW_NO_TOKEN=1`.
+
+**Bind and firewall.** With the token the unit's `0.0.0.0` is acceptable, but the
+port is still only for the hosts that drive the phone: on OCI, an NSG or security
+list rule allowing tcp/8080 from those hosts' private IPs only (OSLO prod; the
+orchestrator), never from `0.0.0.0/0`, and no public IP on a phone host. To bind
+the private address only, install with `--api-host <private ip>`.
 
 ## Orchestrator (`orchestrator/server.py`)
 
@@ -86,6 +109,8 @@ The systemd units also set `CLOUD_PHONE_CONFIG`, but the code reads
 | `ORCH_HIBERNATE_WAKE_ETA` | `150` | First ETA (seconds) in a `waking` answer; later the last real wake | `eta_seconds()` |
 | `ORCH_HIBERNATE_HEALTH_URLS` | empty | `name=http://ip:8080,…`: phone `/health` to wait for after a wake, for hosts without an orchestrator record | `refresh()` |
 | `ORCH_SELF_OCID` / `ORCH_SELF_NAME` | empty | This orchestrator's own instance; never stopped (the hostname is protected too) | `is_protected()` |
+| `ORCH_HIBERNATE_DENYLIST` | empty | Extra names (case-insensitive substring) or instance OCIDs never stopped or started. Adds to the hard denylist in code; cannot remove from it | `is_protected()` |
+| `ORCH_HIBERNATE_OCI_AUTH` | `instance_principal` | The only accepted value: hibernation's OCI client authenticates as this instance, with no fallback to `~/.oci/config` or a user API key. Any other value turns hibernation off (`/hosts` says why). The unit sets it | `config_from_env()`, `default_compute_client()` |
 | `ORCH_ALLOW_NO_TOKEN` | unset | `1` lets a loopback-only orchestrator start without `ORCH_API_TOKEN` (development) | `startup_refusal()` |
 | `ORCH_ALLOW_PUBLIC_BIND` | unset | `1` allows a wildcard or public `ORCH_HOST` | `startup_refusal()` |
 | `ORCH_STATE_DB` | empty (memory) | SQLite file for leases, sessions, tenancy and ticket digests; survives restarts | `init_state()` |

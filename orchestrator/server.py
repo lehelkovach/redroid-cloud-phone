@@ -524,8 +524,9 @@ def _hibernate_busy(instance_id):
 
 
 def _hibernate_compute():
-    if _phone_provider() == "oci":
-        return oci_provider().clients()["compute"]
+    # Always its own client, authenticated as this instance only: the phone
+    # provider's client may fall back to ~/.oci/config (ORCH_OCI_PROVIDER_AUTH
+    # auto/config), and hibernation must never act with a user's API key.
     return hib.default_compute_client()
 
 

@@ -7,9 +7,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 # Installed by hand, deliberately: nothing enables or starts this unit for you.
-#   sudo install -m 0644 systemd/cloud-phone-orchestrator.service /etc/systemd/system/
-#   sudo install -m 0600 -o root -g root /dev/null /etc/cloud-phone/orchestrator.env   # then fill it
-#   sudo systemctl daemon-reload && sudo systemctl enable --now cloud-phone-orchestrator
+#   sudo ./scripts/install-orchestrator.sh            # installs, generates ORCH_API_TOKEN, does not start
+#   sudo ./scripts/install-orchestrator.sh --enable   # and enables + starts it
 WorkingDirectory=/opt/redroid-cloud-phone
 ExecStart=/opt/redroid-cloud-phone/venv/bin/python orchestrator/server.py
 Restart=on-failure
@@ -25,6 +24,12 @@ UMask=0077
 # The token, and anything else secret, lives in the EnvironmentFile (0600),
 # never in this unit. The orchestrator refuses to start without ORCH_API_TOKEN.
 EnvironmentFile=/etc/cloud-phone/orchestrator.env
+# Hibernation of idle phone hosts (orchestrator/hibernate.py): allowlist, denylist,
+# idle minutes. Optional; an empty allowlist (the template) is off and makes no OCI call.
+EnvironmentFile=-/etc/cloud-phone/hibernate.env
+# OCI calls from this box use its instance principal only: no user API key
+# lives on it. Any other value in a file turns hibernation off.
+Environment=ORCH_HIBERNATE_OCI_AUTH=instance_principal
 Environment=PYTHONUNBUFFERED=1
 # Loopback by default. To serve OSLO on another host, set ORCH_HOST to this
 # host's PRIVATE address in the EnvironmentFile; a public or wildcard bind is

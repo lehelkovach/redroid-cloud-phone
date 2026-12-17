@@ -1,10 +1,10 @@
 [Unit]
 Description=Redroid cloud phone (GApps automation containers)
-Documentation=docs/RUNTIME-SPLIT.md
+Documentation=https://github.com/lehelkovach/redroid-cloud-phone/blob/master/docs/architecture.md
 # The phone unit (plain or GApps) joins through its own WantedBy= when it is
 # enabled. Wanting redroid-container.service here started the plain phone on
 # a GApps host at every boot, and its Conflicts= stopped the GApps phone.
-Wants=control-api.service
+Wants=control-api-redroid.service
 After=redroid-container.service redroid-gapps-container.service
 
 [Install]
